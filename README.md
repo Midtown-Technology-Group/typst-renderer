@@ -1,5 +1,7 @@
 # typst-renderer
 
+The Midtown fork also builds an [HTTP report renderer](docs/http-reports.md) with versioned templates for Bifrost workflows.
+
 A small, isolated gRPC daemon that compiles [Typst](https://typst.app) bundles to PDF.
 
 It exists to keep template compilation away from the application that owns the data: the renderer
