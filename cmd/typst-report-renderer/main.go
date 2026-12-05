@@ -74,6 +74,7 @@ func reportListenAddr() string {
 	if os.Getenv("REPORT_RENDERER_LOOPBACK_ONLY") == "1" {
 		return "127.0.0.1" + listenAddr
 	}
+
 	return listenAddr
 }
 
