@@ -3,13 +3,15 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
-	"strings"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -25,6 +27,7 @@ const (
 var (
 	errUnhealthy = errors.New("report renderer is not ready")
 	errLogoSize  = errors.New("renderer logo exceeds 1 MiB")
+	errSocketDir = errors.New("renderer socket directory must be writable only by its owner")
 )
 
 func main() {
@@ -40,8 +43,18 @@ func main() {
 }
 
 func run(ctx context.Context) error {
+	tlsFiles, err := reportTLSFiles()
+	if err != nil {
+		return err
+	}
+
 	if len(os.Args) == 2 && os.Args[1] == "healthcheck" {
-		return healthcheck(ctx)
+		return healthcheck(ctx, "127.0.0.1"+listenAddr, tlsFiles)
+	}
+
+	serverTLS, err := tlsFiles.serverConfig()
+	if err != nil {
+		return err
 	}
 
 	opts := typst.CompileOptions{
@@ -55,7 +68,12 @@ func run(ctx context.Context) error {
 		return err
 	}
 
-	handler, err := reports.NewHandler(strings.TrimSpace(os.Getenv("REPORT_RENDERER_TOKEN")), opts, logo)
+	token, err := reportToken()
+	if err != nil {
+		return err
+	}
+
+	handler, err := reports.NewHandler(token, opts, logo)
 	if err != nil {
 		return err
 	}
@@ -67,7 +85,7 @@ func run(ctx context.Context) error {
 		return checkErr
 	}
 
-	return serve(ctx, reportListenAddr(), handler)
+	return serve(ctx, reportListenAddr(), handler, serverTLS, tlsFiles.socket)
 }
 
 func reportListenAddr() string {
@@ -78,10 +96,18 @@ func reportListenAddr() string {
 	return listenAddr
 }
 
-func serve(ctx context.Context, addr string, handler http.Handler) error {
+func serve(ctx context.Context, addr string, handler http.Handler, tlsConfig *tls.Config, socket string) error {
+	listener, err := openReportListener(ctx, addr, socket)
+	if err != nil {
+		return err
+	}
+
+	defer func() { _ = listener.Close() }()
+
 	server := &http.Server{
 		Addr:              addr,
 		Handler:           handler,
+		TLSConfig:         tlsConfig,
 		ReadHeaderTimeout: 3 * time.Second,
 		ReadTimeout:       12 * time.Second,
 		WriteTimeout:      40 * time.Second,
@@ -90,7 +116,16 @@ func serve(ctx context.Context, addr string, handler http.Handler) error {
 	}
 
 	result := make(chan error, 1)
-	go func() { result <- server.ListenAndServe() }()
+
+	go func() {
+		if tlsConfig != nil {
+			result <- server.ServeTLS(listener, "", "")
+
+			return
+		}
+
+		result <- server.Serve(listener)
+	}()
 
 	select {
 	case err := <-result:
@@ -107,6 +142,34 @@ func serve(ctx context.Context, addr string, handler http.Handler) error {
 
 		return nil
 	}
+}
+
+func openReportListener(ctx context.Context, addr, socket string) (net.Listener, error) {
+	if socket == "" {
+		var config net.ListenConfig
+
+		return config.Listen(ctx, "tcp", addr)
+	}
+
+	directory, err := os.Lstat(filepath.Dir(socket))
+	if err != nil || !directory.IsDir() || directory.Mode().Perm()&0o022 != 0 {
+		return nil, errSocketDir
+	}
+
+	// ListenUnix fails if the path already exists and unlinks only on close.
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: socket, Net: "unix"})
+	if err != nil {
+		return nil, err
+	}
+
+	// #nosec G302 -- this is a Unix socket, and the trusted caller group needs write access to connect.
+	if err := os.Chmod(socket, 0o660); err != nil {
+		_ = listener.Close()
+
+		return nil, err
+	}
+
+	return listener, nil
 }
 
 func readLogo(path string) ([]byte, error) {
@@ -130,13 +193,35 @@ func readLogo(path string) ([]byte, error) {
 	return data, err
 }
 
-func healthcheck(ctx context.Context) error {
-	client := http.Client{
-		Timeout:   2 * time.Second,
-		Transport: &http.Transport{},
+func healthcheck(ctx context.Context, addr string, tlsFiles tlsFileConfig) error {
+	clientTLS, err := tlsFiles.clientConfig()
+	if err != nil {
+		return err
 	}
 
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://127.0.0.1"+listenAddr+"/healthz", http.NoBody)
+	scheme := "http"
+	if clientTLS != nil {
+		scheme = "https"
+	}
+
+	transport := &http.Transport{TLSClientConfig: clientTLS}
+
+	if tlsFiles.socket != "" {
+		var dialer net.Dialer
+
+		transport.DialContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return dialer.DialContext(ctx, "unix", tlsFiles.socket)
+		}
+	}
+
+	defer transport.CloseIdleConnections()
+
+	client := http.Client{
+		Timeout:   2 * time.Second,
+		Transport: transport,
+	}
+
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, scheme+"://"+addr+"/healthz", http.NoBody)
 	if err != nil {
 		return err
 	}
