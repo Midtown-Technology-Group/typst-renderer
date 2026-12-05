@@ -67,12 +67,19 @@ func run(ctx context.Context) error {
 		return checkErr
 	}
 
-	return serve(ctx, handler)
+	return serve(ctx, reportListenAddr(), handler)
 }
 
-func serve(ctx context.Context, handler http.Handler) error {
+func reportListenAddr() string {
+	if os.Getenv("REPORT_RENDERER_LOOPBACK_ONLY") == "1" {
+		return "127.0.0.1" + listenAddr
+	}
+	return listenAddr
+}
+
+func serve(ctx context.Context, addr string, handler http.Handler) error {
 	server := &http.Server{
-		Addr:              listenAddr,
+		Addr:              addr,
 		Handler:           handler,
 		ReadHeaderTimeout: 3 * time.Second,
 		ReadTimeout:       12 * time.Second,

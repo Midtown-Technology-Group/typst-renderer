@@ -38,6 +38,8 @@ Use a private service network with egress denied and terminate TLS at an authent
 
 The default Docker target remains the upstream gRPC service. The HTTP target builds a separate executable with no added Go modules or Bifrost worker dependencies.
 
+Set `REPORT_RENDERER_LOOPBACK_ONLY=1` for a same-pod smoke test. The service listens on `127.0.0.1:8080` and the container health check still uses loopback.
+
 ## Publishing the HTTP image
 
 Run the **Publish HTTP report renderer** workflow on the Midtown fork's `main` and provide the reviewed commit SHA. The workflow builds the HTTP target, runs the image scan and smoke test, then pushes those tested bytes to `ghcr.io/midtown-technology-group/typst-report-renderer`. Use the digest from the run summary as the deployment pin.
