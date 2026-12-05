@@ -100,6 +100,20 @@ jobs:
           docker logs renderer
           exit 1
 
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64
+          target: http-report
+          load: true
+          push: false
+          tags: typst-report-renderer:ci
+          cache-from: type=gha,scope=http-report
+          cache-to: type=gha,mode=max,scope=http-report
+
+      - name: HTTP report image smoke test
+        run: bash scripts/smoke-http-report.sh typst-report-renderer:ci
+
   chart:
     name: Helm chart lint and install test
     runs-on: ubuntu-latest
