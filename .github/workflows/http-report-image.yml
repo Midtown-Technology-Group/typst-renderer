@@ -1,0 +1,84 @@
+name: Publish HTTP report renderer
+
+on:
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: Exact reviewed main commit to publish
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: http-report-image
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'Midtown-Technology-Group/typst-renderer' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/midtown-technology-group/typst-report-renderer
+    steps:
+      - name: Verify source
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$EXPECTED_SHA" != "$GITHUB_SHA" ]]; then
+            echo 'The selected source does not match the reviewed commit.' >&2
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build the HTTP target
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64
+          target: http-report
+          load: true
+          push: false
+          tags: ${{ env.IMAGE }}:sha-${{ github.sha }}
+          labels: org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha,scope=http-report
+
+      - name: Scan the built image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ env.IMAGE }}:sha-${{ github.sha }}
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+
+      - name: Exercise the built image
+        run: bash scripts/smoke-http-report.sh "$IMAGE:sha-$GITHUB_SHA"
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish the tested image
+        run: |
+          set -euo pipefail
+          ref="$IMAGE:sha-$GITHUB_SHA"
+          docker push "$ref"
+          pinned=$(docker image inspect "$ref" --format '{{index .RepoDigests 0}}')
+          if [[ "$pinned" != "$IMAGE@sha256:"* ]]; then
+            echo 'The registry did not return a digest for the expected image.' >&2
+            exit 1
+          fi
+          docker buildx imagetools inspect "$pinned" > /dev/null
+          printf 'Source `%s`\n\nPublished `%s`\n' "$GITHUB_SHA" "$pinned" >> "$GITHUB_STEP_SUMMARY"

@@ -37,3 +37,9 @@ Success returns `200` with `application/pdf`. Invalid or unknown fields return `
 Use a private service network with egress denied and terminate TLS at an authenticated internal ingress if requests leave the host. Run the container with a read-only root, a bounded `/tmp` tmpfs, dropped capabilities and CPU, memory and process limits. Package any font or Typst package required by a reviewed template in the image. Keep the renderer credential separate from Bifrost storage credentials. The caller stores the PDF and owns retry, review status and screenshot cleanup.
 
 The default Docker target remains the upstream gRPC service. The HTTP target builds a separate executable with no added Go modules or Bifrost worker dependencies.
+
+Set `REPORT_RENDERER_LOOPBACK_ONLY=1` for a same-pod smoke test. The service listens on `127.0.0.1:8080` and the container health check still uses loopback.
+
+## Publishing the HTTP image
+
+Run the **Publish HTTP report renderer** workflow on the Midtown fork's `main` and provide the reviewed commit SHA. The workflow builds the HTTP target, runs the image scan and smoke test, then pushes those tested bytes to `ghcr.io/midtown-technology-group/typst-report-renderer`. Use the digest from the run summary as the deployment pin.
