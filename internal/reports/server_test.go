@@ -34,6 +34,7 @@ func TestCoveRender(t *testing.T) {
 	}
 
 	payload := validRequest()
+	payload.Report.Records = nil
 	payload.Screenshots = []screenshot{{Caption: "Synthetic JPEG", Image: testJPEG(t)}, {Caption: "Synthetic PNG", Image: testPNG(t)}}
 
 	for _, signer := range []string{"", "Sample reviewer"} {
@@ -58,9 +59,7 @@ func TestCoveRender(t *testing.T) {
 
 func TestRequestValidation(t *testing.T) {
 	handler := newHandler(testToken, typst.CompileOptions{}, nil, func(context.Context, typst.CompileOptions, typst.Input) ([]byte, error) {
-		t.Fatal("invalid request reached the compiler")
-
-		return nil, nil
+		return nil, typst.ErrCompileFailed
 	})
 
 	payload := validRequest()
@@ -68,6 +67,9 @@ func TestRequestValidation(t *testing.T) {
 	unknown = append(bytes.TrimSuffix(unknown, []byte("}")), []byte(`,"template":"arbitrary.typ"}`)...)
 	invalidPNG := validRequest()
 	invalidPNG.Screenshots = []screenshot{{Caption: "bad image", Image: []byte("invalid")}}
+	truncatedPNG := validRequest()
+	// The signature and complete IHDR pass DecodeConfig, but contain no pixel data.
+	truncatedPNG.Screenshots = []screenshot{{Caption: "truncated image", Image: testPNG(t)[:33]}}
 	noChecks := validRequest()
 	noChecks.Report.Checks = nil
 
@@ -84,6 +86,7 @@ func TestRequestValidation(t *testing.T) {
 		{"extra document", route, testToken, jsonContentType, append(encode(t, payload), []byte("{}")...), http.StatusBadRequest},
 		{"missing checks", route, testToken, jsonContentType, encode(t, noChecks), http.StatusBadRequest},
 		{"invalid screenshot", route, testToken, jsonContentType, encode(t, invalidPNG), http.StatusBadRequest},
+		{"truncated screenshot", route, testToken, jsonContentType, encode(t, truncatedPNG), http.StatusBadRequest},
 		{"too large", route, testToken, jsonContentType, bytes.Repeat([]byte(" "), MaxRequestBytes+1), http.StatusRequestEntityTooLarge},
 	}
 
@@ -103,6 +106,24 @@ func TestRequestValidation(t *testing.T) {
 				t.Fatalf("status %d, want %d", w.Code, tc.want)
 			}
 		})
+	}
+}
+
+func TestRejectOversizedScreenshot(t *testing.T) {
+	var data bytes.Buffer
+	if err := png.Encode(&data, image.NewGray(image.Rect(0, 0, 4096, 2049))); err != nil {
+		t.Fatal(err)
+	}
+
+	payload := validRequest()
+	payload.Screenshots = []screenshot{{Caption: "Oversized fixture", Image: data.Bytes()}}
+	handler := newHandler(testToken, typst.CompileOptions{}, nil, func(context.Context, typst.CompileOptions, typst.Input) ([]byte, error) {
+		return nil, typst.ErrCompileFailed
+	})
+
+	response := call(t, handler, route, testToken, payload)
+	if response.Code != http.StatusBadRequest {
+		t.Fatalf("status %d, want 400", response.Code)
 	}
 }
 

@@ -29,12 +29,14 @@ const (
 	maxPDFBytes     = 12 << 20
 	maxScreens      = 10
 	maxPixels       = 24_000_000
-	maxRows         = 64
-	maxLabel        = 240
-	maxDetail       = 2_000
-	entrypoint      = "report.typ"
-	badReport       = "invalid report data"
-	jsonContentType = "application/json"
+	// An interlaced 16-bit PNG can require a full decode buffer plus a pass buffer.
+	maxScreenshotPixels = 8 << 20
+	maxRows             = 64
+	maxLabel            = 240
+	maxDetail           = 2_000
+	entrypoint          = "report.typ"
+	badReport           = "invalid report data"
+	jsonContentType     = "application/json"
 )
 
 //go:embed cove-restore-v1.typ
@@ -302,6 +304,10 @@ func prepareInput(req request, logo []byte) (typst.Input, error) {
 	}
 
 	data.Report.ReviewedBy = strings.TrimSpace(data.Report.ReviewedBy)
+	if data.Report.Records == nil {
+		data.Report.Records = []row{}
+	}
+
 	if data.Logo {
 		files["logo.png"] = logo
 	}
@@ -309,14 +315,9 @@ func prepareInput(req request, logo []byte) (typst.Input, error) {
 	totalPixels := 0
 
 	for index, shot := range req.Screenshots {
-		config, format, err := image.DecodeConfig(bytes.NewReader(shot.Image))
-		if err != nil || (format != "jpeg" && format != "png") {
-			return typst.Input{}, errInvalidReport
-		}
-
-		count := pixels(config)
-		if count == 0 || count > maxPixels-totalPixels || !requiredText(shot.Caption, maxLabel) {
-			return typst.Input{}, errInvalidReport
+		format, count, err := validateScreenshot(shot, maxPixels-totalPixels)
+		if err != nil {
+			return typst.Input{}, err
 		}
 
 		totalPixels += count
@@ -331,6 +332,32 @@ func prepareInput(req request, logo []byte) (typst.Input, error) {
 	}
 
 	return typst.Input{Entrypoint: entrypoint, Files: files, DataJSON: encoded}, nil
+}
+
+func validateScreenshot(shot screenshot, remainingPixels int) (string, int, error) {
+	if !requiredText(shot.Caption, maxLabel) {
+		return "", 0, errInvalidReport
+	}
+
+	reader := bytes.NewReader(shot.Image)
+
+	config, format, err := image.DecodeConfig(reader)
+	if err != nil || (format != "jpeg" && format != "png") {
+		return "", 0, errInvalidReport
+	}
+
+	count := pixels(config)
+	if count == 0 || count > maxScreenshotPixels || count > remainingPixels {
+		return "", 0, errInvalidReport
+	}
+
+	reader.Reset(shot.Image)
+
+	if _, _, decodeErr := image.Decode(reader); decodeErr != nil {
+		return "", 0, errInvalidReport
+	}
+
+	return format, count, nil
 }
 
 func pixels(config image.Config) int {

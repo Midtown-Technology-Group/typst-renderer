@@ -47,7 +47,6 @@ report = {
     "verdict": "Needs review",
     "summary": "The test copy started. One check needs review.",
     "checks": [{"label": "Service", "result": "Fail", "detail": "The sample service was stopped."}],
-    "records": [{"label": "Source check", "detail": "synthetic-request-id"}],
 }
 def chunk(kind, data):
     return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
@@ -62,7 +61,9 @@ headers = {"Authorization": "Bearer test-only-0123456789abcdef0123456789", "Cont
 for reviewer, name in (("", "draft"), ("Sample reviewer", "reviewed")):
     report["reviewed_by"] = reviewer
     if reviewer:
-        report["records"] += [
+        report["summary"] = "\n".join([f"Summary line {number}." for number in range(1, 81)])
+        report["records"] = [
+            {"label": "Source check", "detail": "synthetic-request-id"},
             {"label": "Approved at", "detail": "2026-12-03T10:30:00Z"},
             {"label": "Approval override", "detail": (
                 "Synthetic override noted by technician. " * 100 + "End of synthetic override."

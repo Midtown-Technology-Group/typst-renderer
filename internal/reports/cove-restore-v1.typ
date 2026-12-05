@@ -38,9 +38,9 @@
 *#report.site* | #report.server \
 Checks run #report.checked_at | Backup from #report.restore_at
 
-#block(width: 100%, fill: pale, inset: 12pt, radius: 4pt, breakable: false)[
+#block(width: 100%, fill: pale, inset: 12pt, radius: 4pt)[
   #text(size: 14pt, weight: "bold", report.verdict) \
-  #report.summary
+  #report.summary.replace("\r\n", "\n").split("\n").join(linebreak())
 ]
 
 == Check results
