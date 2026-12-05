@@ -40,6 +40,27 @@ The default Docker target remains the upstream gRPC service. The HTTP target bui
 
 Set `REPORT_RENDERER_LOOPBACK_ONLY=1` for a same-pod smoke test. The service listens on `127.0.0.1:8080` and the container health check still uses loopback.
 
+For native HTTPS on the private service network, mount the certificate chain,
+private key and CA trust bundle read-only. Set `REPORT_RENDERER_TLS_CERT_FILE`,
+`REPORT_RENDERER_TLS_KEY_FILE`, `REPORT_RENDERER_TLS_CA_FILE` and
+`REPORT_RENDERER_TLS_SERVER_NAME` together. The server verifies its certificate
+against the supplied CA and DNS name before listening. The loopback health
+check uses HTTPS and verifies the same CA and name. The port stays at 8080 and
+TLS 1.2 is the minimum version. With these settings unset, the service uses
+plain HTTP for a same-pod test or private ingress with TLS termination.
+
+With HTTPS configured, set `REPORT_RENDERER_TLS_SOCKET` to an absolute Unix
+socket path to serve HTTPS over the socket. This mode creates no TCP listener,
+and the health check uses the socket with the same CA and DNS name. Mount the
+socket directory read-write for the renderer and read-only for the caller.
+Only the renderer should be able to write to the directory. The socket is
+created with mode `0660` so a caller in the renderer's group can connect. A
+pre-existing entry at the socket path prevents startup.
+
+Set `REPORT_RENDERER_TOKEN_FILE` to read the dedicated credential from a
+read-only mount of at most 4 KiB. The file may end with a newline. Use one
+credential source, either this file or `REPORT_RENDERER_TOKEN`.
+
 ## Publishing the HTTP image
 
 Run the **Publish HTTP report renderer** workflow on the Midtown fork's `main` and provide the reviewed commit SHA. The workflow builds the HTTP target, runs the image scan and smoke test, then pushes those tested bytes to `ghcr.io/midtown-technology-group/typst-report-renderer`. Use the digest from the run summary as the deployment pin.
